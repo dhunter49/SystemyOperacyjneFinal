@@ -1,0 +1,38 @@
+---
+- name: Kopia zapasowa AdGuard Home
+  hosts: AGH-Marzec
+  become: true
+  tasks:
+    - block:
+        - name: Archiwizacja plikow AdGuard Home
+          archive:
+            path: /adguardhome
+            dest: /tmp/adguard_backup.tar.gz
+            format: gz
+
+        - name: Pobranie kopii zapasowej do systemu Ansible_Marzec
+          fetch:
+            src: /tmp/adguard_backup.tar.gz
+            dest: "/home/semaphore/backupAdGuard/backup-{{ ansible_date_time.date }}.tar.gz"
+            flat: yes
+
+        - name: Usuniecie tymczasowego archiwum z serwera
+          file:
+            path: /tmp/adguard_backup.tar.gz
+            state: absent
+
+        - name: Wyslanie powiadomienia o sukcesie na Telegram
+          community.general.telegram:
+            token: "{{ telegram_token_secret }}"
+            api_args:
+              chat_id: "{{ telegram_chat_id_secret }}"
+              parse_mode: "markdown"
+              text: "Kopia zapasowa AdGuard Home wykonana pomyślnie."
+      rescue:
+        - name: Wyslanie powiadomienia o bledzie na Telegram
+          community.general.telegram:
+            token: "{{ telegram_token_secret }}"
+            api_args:
+              chat_id: "{{ telegram_chat_id_secret }}"
+              parse_mode: "markdown"
+              text: "Kopia zapasowa AdGuard Home nie powiodła się!"

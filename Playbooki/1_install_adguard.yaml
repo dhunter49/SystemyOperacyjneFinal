@@ -1,0 +1,93 @@
+---
+- name: Instalacja i Konfiguracja AdGuard Home
+  hosts: AGH-Marzec
+  become: true
+  tasks:
+    - name: Zainstaluj wymagane pakiety
+      apt:
+        name:
+          - lvm2
+          - curl
+          - tar
+          - ufw
+        state: present
+        update_cache: yes
+
+    - name: Stworz grupe woluminow adg_vg
+      lvg:
+        vg: adg_vg
+        pvs: /dev/sdb,/dev/sdc
+
+    - name: Stworz wolumin logiczny adg_lv RAID1
+      lvol:
+        vg: adg_vg
+        lv: adg_lv
+        size: 100%FREE
+        opts: --type raid1
+
+    - name: Stworz system plikow ext4
+      filesystem:
+        fstype: ext4
+        dev: /dev/adg_vg/adg_lv
+
+    - name: Stworz katalog montowania
+      file:
+        path: /adguardhome
+        state: directory
+        mode: '0755'
+
+    - name: Zamontuj wolumin
+      mount:
+        path: /adguardhome
+        src: /dev/adg_vg/adg_lv
+        fstype: ext4
+        state: mounted
+
+    - name: Pobierz AdGuard Home
+      get_url:
+        url: https://static.adguard.com/adguardhome/release/AdGuardHome_linux_amd64.tar.gz
+        dest: /tmp/AdGuardHome.tar.gz
+
+    - name: Rozpakuj AdGuard Home
+      unarchive:
+        src: /tmp/AdGuardHome.tar.gz
+        dest: /tmp
+        remote_src: yes
+
+    - name: Przenies binarne pliki do /adguardhome
+      command: cp -r /tmp/AdGuardHome/. /adguardhome/
+      args:
+        creates: /adguardhome/AdGuardHome
+
+    - name: Zainstaluj AdGuard Home
+      command: ./AdGuardHome -s install
+      args:
+        chdir: /adguardhome
+        creates: /etc/systemd/system/AdGuardHome.service
+
+    - name: UFW zezwol na SSH
+      ufw:
+        rule: allow
+        name: OpenSSH
+
+    - name: UFW zezwol na AdGuard Home Web UI
+      ufw:
+        rule: allow
+        port: '3000'
+        proto: tcp
+
+    - name: UFW zezwol na DNS
+      ufw:
+        rule: allow
+        port: '53'
+
+    - name: UFW zezwol na AdGuard Default Admin
+      ufw:
+        rule: allow
+        port: '80,443'
+        proto: tcp
+
+    - name: Wlacz UFW
+      ufw:
+        state: enabled
+        policy: deny

@@ -1,0 +1,103 @@
+---
+- name: Konfiguracja Puli Dyskowej i Udzialu Sieciowego na WINSRV-Marzec
+  hosts: WINSRV-Marzec
+  become: false
+  tasks:
+    - block:
+        - name: Utworzenie Puli Magazynowej i Tieringu
+          win_shell: |
+            $disks = Get-PhysicalDisk -CanPool $True | Where-Object { $_.Size -eq 21474836480 }
+            if ($disks) {
+                New-StoragePool -FriendlyName "Pula_Marzec" -StorageSubsystemFriendlyName "Windows Storage*" -PhysicalDisks $disks
+            }
+            New-StorageTier -StoragePoolFriendlyName "Pula_Marzec" -FriendlyName "FastTier" -MediaType SSD -ErrorAction SilentlyContinue
+            New-StorageTier -StoragePoolFriendlyName "Pula_Marzec" -FriendlyName "CapacityTier" -MediaType HDD -ErrorAction SilentlyContinue
+          failed_when: false
+
+        - name: Utworzenie Virtual Disk i ReFS
+          win_shell: |
+            $pool = Get-StoragePool -FriendlyName "Pula_Marzec"
+            if ($pool -and -not (Get-PSDrive F -ErrorAction SilentlyContinue)) {
+                $vDisk = New-VirtualDisk -StoragePoolFriendlyName $pool.FriendlyName -FriendlyName "VDisk_Marzec" -UseMaximumSize -ResiliencySettingName Mirror -ProvisioningType Fixed
+                $vDisk | Get-Disk | Initialize-Disk -PartitionStyle GPT -PassThru | New-Partition -DriveLetter F -UseMaximumSize | Format-Volume -FileSystem ReFS -NewFileSystemLabel "Dane_Marzec" -Confirm:$false
+            }
+          failed_when: false
+
+        - name: Utworz uzytkownika Marek Romanek
+          win_user:
+            name: mromanek
+            fullname: "Marek Romanek"
+            password: "Zaq12wsx"
+            state: present
+
+        - name: Utworz uzytkownika Jacek Gula
+          win_user:
+            name: jgula
+            fullname: "Jacek Gula"
+            password: "Zaq12wsx"
+            state: present
+
+        - name: Utworz grupe zabezpieczen Kierownicy_Marzec
+          win_group:
+            name: Kierownicy_Marzec
+            state: present
+
+        - name: Dodaj Marek Romanek do grupy
+          win_group_membership:
+            name: Kierownicy_Marzec
+            members: mromanek
+            state: present
+
+        - name: Dodaj Jacek Gula do grupy
+          win_group_membership:
+            name: Kierownicy_Marzec
+            members: jgula
+            state: present
+
+        - name: Stworz katalog Projekty na dysku F
+          win_file:
+            path: F:\Projekty
+            state: directory
+
+        - name: Udostepnij katalog jako Projekty_Marzec
+          win_share:
+            name: Projekty_Marzec
+            path: F:\Projekty
+            full: Kierownicy_Marzec,Administrator
+            state: present
+
+        - name: Zainstaluj 7zip
+          win_shell: "winget install --exact --id 7zip.7zip --accept-source-agreements --accept-package-agreements"
+
+        - name: Zainstaluj dig (ISC BIND)
+          win_shell: "winget install --exact --id ISC.BIND --accept-source-agreements --accept-package-agreements"
+          failed_when: false
+
+        - name: Zainstaluj Firefox
+          win_shell: "winget install --exact --id Mozilla.Firefox --accept-source-agreements --accept-package-agreements"
+
+        - name: Blokada usuwania drukarek w rejestrze
+          win_regedit:
+            path: HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+            name: NoDeletePrinter
+            data: 1
+            type: dword
+
+        - name: Wyslanie powiadomienia o sukcesie na Telegram
+          community.general.telegram:
+            token: "{{ telegram_token_secret }}"
+            api_args:
+              chat_id: "{{ telegram_chat_id_secret }}"
+              parse_mode: "markdown"
+              text: "Konfiguracja WINSRV zakończona pomyślnie."
+          delegate_to: localhost
+
+      rescue:
+        - name: Wyslanie powiadomienia o bledzie na Telegram
+          community.general.telegram:
+            token: "{{ telegram_token_secret }}"
+            api_args:
+              chat_id: "{{ telegram_chat_id_secret }}"
+              parse_mode: "markdown"
+              text: "Konfiguracja WINSRV nie powiódła się!"
+          delegate_to: localhost
